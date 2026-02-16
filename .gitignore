@@ -1,0 +1,7 @@
+env/
+__pycache__/
+*.pyc
+mlruns/
+vectorstore/
+*.log
+.DS_Store

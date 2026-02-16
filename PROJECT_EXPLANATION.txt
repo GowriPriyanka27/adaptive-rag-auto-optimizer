@@ -1,0 +1,398 @@
+# Adaptive Retrieval-Augmented Generation (RAG) System
+
+Author: Gowri Priyanka
+
+---
+
+# 1️⃣ Project Purpose
+
+This project implements an **Adaptive Retrieval-Augmented Generation (RAG) system** using:
+
+* FastAPI (API layer)
+* Sentence Transformers (embeddings)
+* FAISS (vector database)
+* HuggingFace Transformers (LLM)
+* Adaptive top-k optimization logic
+
+The goal is to improve LLM responses by retrieving relevant external knowledge dynamically before generating an answer.
+
+---
+
+# 2️⃣ Why This Project Is Needed
+
+Large Language Models (LLMs) have limitations:
+
+* They hallucinate
+* They do not have real-time knowledge
+* They rely only on training data
+
+RAG solves this by:
+
+1. Converting documents into embeddings
+2. Storing them in a vector database
+3. Retrieving relevant documents based on query similarity
+4. Injecting retrieved context into the LLM prompt
+5. Generating grounded responses
+
+This project adds an adaptive layer that dynamically adjusts retrieval depth based on similarity confidence.
+
+---
+
+# 3️⃣ Project Architecture
+
+User Query
+↓
+Embed Query
+↓
+Search FAISS Vector Store
+↓
+Retrieve Top-K Documents
+↓
+Adaptive Controller Adjusts top_k
+↓
+Inject Context into LLM
+↓
+Generate Answer
+↓
+Return JSON Response
+
+---
+
+# 4️⃣ Folder Structure
+
+```
+adaptive-rag-auto-optimizer/
+│
+├── app/
+│   ├── main.py
+│   ├── ingestion/
+│   │   ├── embedding.py
+│   │   └── chunking.py
+│   ├── retrieval/
+│   │   ├── semantic.py
+│   │   └── adaptive_controller.py
+│   ├── llm/
+│   │   └── generator.py
+│   └── api/
+│       └── routes.py
+│
+├── data/sample.txt
+├── requirements.txt
+└── PROJECT_EXPLANATION.txt
+```
+
+---
+
+# 5️⃣ Complete Code From Scratch
+
+# Step 1: Install Dependencies
+```
+pip install fastapi uvicorn sentence-transformers faiss-cpu transformers torch
+```
+---
+# Step 2: Create Sample Data
+File: `data/sample.txt`
+```
+Artificial Intelligence enables machines to simulate human intelligence.
+Retrieval Augmented Generation improves LLM responses using external knowledge.
+Vector databases store embeddings for semantic search.
+```
+---
+# Step 3: Embedding Model
+File: `app/ingestion/embedding.py`
+```python
+from sentence_transformers import SentenceTransformer
+
+class EmbeddingModel:
+    def __init__(self, model_name="all-MiniLM-L6-v2"):
+        # Load pre-trained sentence transformer model
+        self.model = SentenceTransformer(model_name)
+
+    def embed_documents(self, documents):
+        # Convert list of text documents into vector embeddings
+        return self.model.encode(documents, convert_to_numpy=True)
+
+    def embed_query(self, query):
+        # Convert user query into embedding
+        return self.model.encode([query], convert_to_numpy=True)[0]
+```
+
+Explanation:
+* SentenceTransformer converts text → numerical vectors.
+* These vectors are used for similarity search.
+---
+# Step 4: Chunking
+
+File: `app/ingestion/chunking.py`
+
+```python
+class AdaptiveChunker:
+    def __init__(self, chunk_size=300):
+        self.chunk_size = chunk_size
+
+    def chunk(self, text):
+        # Split long text into smaller chunks
+        return [
+            text[i:i+self.chunk_size]
+            for i in range(0, len(text), self.chunk_size)
+        ]
+```
+
+Explanation:
+
+* Large documents are split into manageable pieces.
+* Smaller chunks improve retrieval precision.
+
+---
+# Step 5: FAISS Semantic Retriever
+File: `app/retrieval/semantic.py`
+
+```python
+import faiss
+import numpy as np
+
+class SemanticRetriever:
+    def __init__(self, embeddings):
+        # Get embedding dimension
+        self.dimension = embeddings.shape[1]
+
+        # Create FAISS index (L2 distance)
+        self.index = faiss.IndexFlatL2(self.dimension)
+
+        # Add document embeddings into index
+        self.index.add(embeddings)
+
+    def search(self, query_embedding, top_k=3):
+        # Perform similarity search
+        distances, indices = self.index.search(
+            np.array([query_embedding]), top_k
+        )
+
+        return indices[0], distances[0]
+```
+
+Explanation:
+
+* FAISS stores embeddings.
+* It finds closest vectors using L2 distance.
+* Lower distance = higher similarity.
+
+---
+
+# Step 6: Adaptive Controller
+
+File: `app/retrieval/adaptive_controller.py`
+
+```python
+class AdaptiveController:
+    def __init__(self):
+        self.top_k = 3
+
+    def adjust(self, confidence):
+        # Adjust retrieval depth based on similarity confidence
+        if confidence < 0.3:
+            self.top_k += 2
+        elif confidence > 0.75 and self.top_k > 2:
+            self.top_k -= 1
+
+        return self.top_k
+```
+
+Explanation:
+
+* If similarity confidence is low → increase top_k
+* If similarity confidence is high → reduce top_k
+* This makes retrieval adaptive.
+
+---
+
+# Step 7: LLM Generator
+
+File: `app/llm/generator.py`
+
+```python
+from transformers import pipeline
+
+class LLMGenerator:
+    def __init__(self):
+        # Load lightweight GPT model
+        self.generator = pipeline(
+            "text-generation",
+            model="distilgpt2"
+        )
+
+    def generate(self, context, question):
+        prompt = f"""
+        Context:
+        {context}
+
+        Question:
+        {question}
+
+        Answer:
+        """
+
+        result = self.generator(prompt, max_length=300)
+        return result[0]['generated_text']
+```
+
+Explanation:
+
+* Context + question are combined into a prompt.
+* LLM generates answer grounded in retrieved content.
+
+---
+
+# Step 8: API Routes
+
+File: `app/api/routes.py`
+
+```python
+from fastapi import APIRouter, Request
+from app.llm.generator import LLMGenerator
+from app.retrieval.adaptive_controller import AdaptiveController
+
+router = APIRouter()
+llm = LLMGenerator()
+controller = AdaptiveController()
+
+@router.post("/query")
+def query_system(payload: dict, request: Request):
+    question = payload.get("question")
+
+    embedder = request.app.state.embedder
+    retriever = request.app.state.retriever
+    documents = request.app.state.documents
+
+    query_embedding = embedder.embed_query(question)
+
+    indices, distances = retriever.search(
+        query_embedding,
+        top_k=controller.top_k
+    )
+
+    retrieved = [documents[i] for i in indices]
+
+    avg_distance = float(sum(distances) / len(distances))
+    confidence = 1 / (1 + avg_distance)
+
+    controller.adjust(confidence)
+
+    context = "\n".join(retrieved)
+
+    answer = llm.generate(context, question)
+
+    return {
+        "retrieved_docs": retrieved,
+        "retrieval_confidence": confidence,
+        "top_k_used": controller.top_k,
+        "response": answer
+    }
+```
+
+Explanation:
+
+* Embeds user query
+* Searches vector store
+* Computes similarity confidence
+* Adjusts retrieval depth
+* Injects context into LLM
+* Returns structured JSON
+
+---
+
+# Step 9: Main Application
+
+File: `app/main.py`
+
+```python
+from fastapi import FastAPI
+from app.api.routes import router
+from app.ingestion.embedding import EmbeddingModel
+from app.ingestion.chunking import AdaptiveChunker
+from app.retrieval.semantic import SemanticRetriever
+
+app = FastAPI(title="Adaptive RAG Auto Optimizer")
+
+@app.on_event("startup")
+def load_documents():
+    embedder = EmbeddingModel()
+    chunker = AdaptiveChunker()
+
+    with open("data/sample.txt", "r", encoding="utf-8") as f:
+        text = f.read()
+
+    documents = chunker.chunk(text)
+    embeddings = embedder.embed_documents(documents)
+    retriever = SemanticRetriever(embeddings)
+
+    app.state.embedder = embedder
+    app.state.retriever = retriever
+    app.state.documents = documents
+
+app.include_router(router)
+```
+
+Explanation:
+
+* Loads documents at startup
+* Creates embeddings
+* Builds FAISS index
+* Stores components in app state
+
+---
+
+# 6️⃣ How to Run
+
+```
+python -m uvicorn app.main:app --reload
+```
+
+Open:
+
+```
+http://127.0.0.1:8000/docs
+```
+
+Test:
+
+```
+{
+  "question": "What is Artificial Intelligence?"
+}
+```
+
+---
+
+# 7️⃣ Expected Output
+
+```
+{
+  "retrieved_docs": [...],
+  "retrieval_confidence": 0.78,
+  "top_k_used": 3,
+  "response": "Artificial Intelligence is..."
+}
+```
+
+---
+
+# 8️⃣ What This Project Demonstrates
+
+✔ Vector similarity search
+✔ Context-grounded LLM generation
+✔ FastAPI backend architecture
+✔ Modular design
+✔ Adaptive retrieval logic
+✔ Practical RAG implementation
+
+---
+
+# 9️⃣ Future Improvements
+
+* Hybrid retrieval (BM25 + semantic)
+* Cross-encoder re-ranking
+* MLflow tracking
+* Embedding drift detection
+* Docker deployment
+* AWS hosting
